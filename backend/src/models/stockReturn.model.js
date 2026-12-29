@@ -14,6 +14,49 @@ const stockReturnItemSchema = new mongoose.Schema({
     }
 }, { _id: false });
 
+const billPartySchema = new mongoose.Schema({
+    name: String,
+    gstNumber: String,
+    phone: String,
+    address: String,
+    city: String,
+    state: String,
+    pincode: String
+}, { _id: false });
+
+// Snapshot of the return bill. Once made it never changes, even if rates change later.
+const stockReturnBillSchema = new mongoose.Schema({
+    billNumber: { type: String, required: true },
+    billDate: { type: Date, required: true },
+    billType: { type: String, enum: ['CHALLAN', 'GST_BILL'], required: true },
+    from: billPartySchema,
+    to: billPartySchema,
+    items: [new mongoose.Schema({
+        variantId: mongoose.Schema.Types.ObjectId,
+        itemName: String,
+        sku: String,
+        size: String,
+        hsnCode: String,
+        qty: Number,
+        mrp: Number,
+        rate: Number,
+        discountPercent: Number,
+        gstPercent: Number,
+        taxableAmount: Number,
+        cgst: Number,
+        sgst: Number,
+        igst: Number,
+        total: Number
+    }, { _id: false })],
+    totalQty: Number,
+    taxableAmount: Number,
+    cgst: Number,
+    sgst: Number,
+    igst: Number,
+    grandTotal: Number,
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+}, { _id: false });
+
 const stockReturnSchema = new mongoose.Schema(
     {
         returnNumber: {
@@ -47,6 +90,10 @@ const stockReturnSchema = new mongoose.Schema(
         },
         receivedAt: {
             type: Date
+        },
+        bill: {
+            type: stockReturnBillSchema,
+            default: undefined
         },
         createdBy: {
             type: mongoose.Schema.Types.ObjectId,

@@ -19,6 +19,7 @@ import {
   Typography,
 } from '@mui/material';
 import AccountEntryDialog from '../shared/AccountEntryDialog';
+import { getSaleLineDiscountPercents } from '../../utils/saleLineDiscount';
 
 const toNum = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
@@ -46,6 +47,9 @@ function SalesDetailDialog({
   if (!sale) {
     return null;
   }
+
+  const discountPercents = getSaleLineDiscountPercents(sale);
+  const totalDiscount = (sale.items || []).reduce((sum, item) => sum + toNum(item.discountAmount), 0) + toNum(sale.discount);
 
   return (
     <>
@@ -98,7 +102,7 @@ function SalesDetailDialog({
                       <TableCell>{item.sku || '-'}</TableCell>
                       <TableCell align="right">{Number(item.quantity || 0)}</TableCell>
                       <TableCell align="right">{Number(item.rate || 0).toFixed(2)}</TableCell>
-                      <TableCell align="right">{Number(item.discount || 0).toFixed(2)}</TableCell>
+                      <TableCell align="right">{discountPercents[index].toFixed(2)}</TableCell>
                       <TableCell align="right">{Number(item.amount || item.total || 0).toFixed(2)}</TableCell>
                     </TableRow>
                   ))}
@@ -110,7 +114,7 @@ function SalesDetailDialog({
 
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} justifyContent="flex-end">
               <SummaryField label="Gross" value={sale.totals?.grossAmount ?? 0} />
-              <SummaryField label="Discount" value={(toNum(sale.totals?.lineDiscount) + toNum(sale.totals?.billDiscount))} />
+              <SummaryField label="Discount" value={totalDiscount} />
               <SummaryField label="Tax" value={sale.totals?.taxAmount ?? 0} />
               <SummaryField label="Loyalty" value={sale.totals?.loyaltyRedeemed ?? 0} />
               <SummaryField label="Net" value={sale.totals?.netPayable ?? sale.totals?.grandTotal ?? 0} strong />

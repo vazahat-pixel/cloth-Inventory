@@ -18,6 +18,8 @@ const CreditNote = require('../../models/creditNote.model');
 const { calculateGST, getFallbackHsn } = require('../../services/gst.service');
 const { getNextSequence } = require('../../services/sequence.service');
 const Item = require('../../models/item.model');
+const { computeLineDiscount } = require('../../utils/saleLineDiscount');
+
 const toNumber = (val) => {
     const n = Number(val);
     return Number.isFinite(n) ? n : 0;
@@ -539,13 +541,13 @@ const createSale = async (saleData, cashierId, sessionOuter = null) => {
 
             const mrp = toNumber(item.mrp || variant?.mrp || parentItem.mrp || variant?.salePrice || parentItem.salePrice);
             const rate = toNumber(item.rate || item.price || variant?.salePrice || parentItem.salePrice);
-            const discountPercent = toNumber(item.discount || 0);
-            const promoDiscount = toNumber(item.promoDiscount || 0);
-
-            const grossLineTotal = rate * item.quantity;
-            const manualDiscountAmt = (grossLineTotal * discountPercent) / 100;
-            const totalDiscountAmt = manualDiscountAmt + promoDiscount;
-            const lineTotal = grossLineTotal - totalDiscountAmt;
+            const {
+                discount: discountPercent,
+                extraDiscount: extraDiscountPercent,
+                promoDiscount,
+                discountAmount: totalDiscountAmt,
+                lineTotal,
+            } = computeLineDiscount({ ...item, rate });
             const gstPercentage = item.taxPercentage || parentItem.gstTax || 0;
             
             let taxableAmount;
@@ -633,6 +635,7 @@ const createSale = async (saleData, cashierId, sessionOuter = null) => {
             item.discountPercent = discountPercent;
             item.discountAmount = totalDiscountAmt;
             item.discount = discountPercent; // Keep for backward compatibility
+            item.extraDiscount = extraDiscountPercent;
             item.mrp = mrp;
             item.rate = rate;
             item.taxAmount = gstData.totalTax;

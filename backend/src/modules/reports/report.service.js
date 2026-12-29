@@ -24,6 +24,7 @@ const {
     MUKTSAR_STORE_ID,
     inferExchangeReturnQty,
 } = require('../../utils/saleReportUtils');
+const { getSaleLineDiscountPercents } = require('../../utils/saleLineDiscount');
 
 /** Same base filter as the sales register (non-deleted, non-voided invoices). */
 const GST_EXCLUDED_BILLS = Array.from(REVENUE_EXCLUDED_SALE_NUMBERS);
@@ -1008,7 +1009,7 @@ const getDetailedGstReport = async (startDate, endDate, storeId, filters = {}) =
 
     const [sales, allStores, allWarehouses] = await Promise.all([
         Sale.find(match)
-            .select('saleNumber invoiceNumber saleDate customerName customerGst storeId subTotal totalTax tax taxBreakup grandTotal items')
+            .select('saleNumber invoiceNumber saleDate customerName customerGst storeId subTotal discount totalTax tax taxBreakup grandTotal items')
             .sort({ saleDate: -1 })
             .lean(),
         Store.find().select('name').lean(),
@@ -1076,6 +1077,7 @@ const getDetailedGstReport = async (startDate, endDate, storeId, filters = {}) =
         const groupKey = branchName;
 
         const lineAllocations = allocateInvoiceGstToLineItems(sale);
+        const lineDiscountPercents = getSaleLineDiscountPercents(sale);
 
         sale.items.forEach((item, idx) => {
             const category = item.category || 'GARMENT';
@@ -1096,15 +1098,7 @@ const getDetailedGstReport = async (startDate, endDate, storeId, filters = {}) =
 
             const rate = item.taxPercentage || (taxable > 0 ? round2((tax / taxable) * 100) : 0);
 
-            const originalGross = (item.mrp || item.rate || 0) * item.quantity;
-            let itemDiscountPct = 0;
-            if (originalGross > 0) {
-                const totalDiscountForItem = originalGross - netAmount;
-                itemDiscountPct = Math.max(0, (totalDiscountForItem / originalGross) * 100);
-            } else if (item.discount) {
-                itemDiscountPct = item.discount;
-            }
-            itemDiscountPct = Number(itemDiscountPct.toFixed(2));
+            const itemDiscountPct = lineDiscountPercents[idx];
 
             if (includeItemWise) {
                 itemWiseDetails.push({

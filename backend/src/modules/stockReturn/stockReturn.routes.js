@@ -7,6 +7,7 @@ router.use(protect);
 
 router.post('/', stockReturnController.initiate);
 router.post('/:id/receive', stockReturnController.receive);
+router.post('/:id/bill', stockReturnController.createBill);
 router.get('/', stockReturnController.getAll);
 router.get('/:id', stockReturnController.getById);
 

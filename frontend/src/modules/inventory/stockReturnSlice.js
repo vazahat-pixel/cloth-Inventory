@@ -38,6 +38,19 @@ export const receiveStockReturn = createAsyncThunk(
   }
 );
 
+/** Makes the bill, or returns the existing one if it was already made. */
+export const createStockReturnBill = createAsyncThunk(
+  'stockReturn/createBill',
+  async (id, { rejectWithValue }) => {
+    try {
+      const response = await api.post(`/stock-returns/${id}/bill`);
+      return response.data.data || response.data;
+    } catch (error) {
+      return rejectWithValue(error.response?.data?.message || 'Failed to make the return bill');
+    }
+  }
+);
+
 const stockReturnSlice = createSlice({
   name: 'stockReturn',
   initialState: {
@@ -62,6 +75,10 @@ const stockReturnSlice = createSlice({
       .addCase(fetchStockReturns.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
+      })
+      .addCase(createStockReturnBill.fulfilled, (state, action) => {
+        const index = state.returns.findIndex((row) => row._id === action.payload?._id);
+        if (index !== -1) state.returns[index] = action.payload;
       })
       .addCase(initiateStockReturn.pending, (state) => {
         state.loading = true;

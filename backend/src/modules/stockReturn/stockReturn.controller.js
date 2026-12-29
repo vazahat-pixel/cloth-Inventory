@@ -30,6 +30,15 @@ const receive = async (req, res, next) => {
     }
 };
 
+const createBill = async (req, res, next) => {
+    try {
+        const result = await stockReturnService.createReturnBill(req.params.id, req.user);
+        return sendSuccess(res, result, 'Stock Return bill ready');
+    } catch (err) {
+        next(err);
+    }
+};
+
 const getAll = async (req, res, next) => {
     try {
         const results = await stockReturnService.getReturns(req.query, req.user);
@@ -48,4 +57,4 @@ const getById = async (req, res, next) => {
     }
 };
 
-module.exports = { initiate, receive, getAll, getById };
+module.exports = { initiate, receive, createBill, getAll, getById };

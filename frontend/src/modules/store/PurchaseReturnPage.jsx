@@ -26,6 +26,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { initiateStockReturn, fetchStockReturns } from '../inventory/stockReturnSlice';
+import StockReturnBillButton from '../inventory/StockReturnBillButton';
 import { fetchMasters } from '../masters/mastersSlice';
 import { fetchStockOverview } from '../inventory/inventorySlice';
 import api from '../../services/api';
@@ -405,6 +406,7 @@ function PurchaseReturnPage() {
                                     <TableCell sx={{ fontWeight: 700 }} align="right">Items Qty</TableCell>
                                     <TableCell sx={{ fontWeight: 700 }}>Reason</TableCell>
                                     <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
+                                    <TableCell sx={{ fontWeight: 700 }} align="center">Bill</TableCell>
                                 </TableRow>
                             </TableHead>
                             <TableBody>
@@ -438,6 +440,9 @@ function PurchaseReturnPage() {
                                                         fontSize: 10 
                                                     }}
                                                 />
+                                            </TableCell>
+                                            <TableCell align="center">
+                                                <StockReturnBillButton stockReturn={row} />
                                             </TableCell>
                                         </TableRow>
                                     );

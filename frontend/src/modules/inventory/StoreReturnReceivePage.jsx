@@ -33,6 +33,7 @@ import AutorenewIcon from '@mui/icons-material/Autorenew';
 import SyncAltIcon from '@mui/icons-material/SyncAlt';
 import { fetchStockReturns, receiveStockReturn } from './stockReturnSlice';
 import { fetchMasters } from '../masters/mastersSlice';
+import StockReturnBillButton from './StockReturnBillButton';
 
 function StoreReturnReceivePage() {
   const dispatch = useDispatch();
@@ -259,6 +260,7 @@ function StoreReturnReceivePage() {
                         />
                       </TableCell>
                       <TableCell align="center">
+                        <Stack spacing={0.75} alignItems="stretch">
                         <Button
                           size="small"
                           variant="outlined"
@@ -272,6 +274,8 @@ function StoreReturnReceivePage() {
                         >
                           {row.status === 'DISPATCHED' ? 'Inward / In' : 'View'}
                         </Button>
+                        <StockReturnBillButton stockReturn={row} />
+                        </Stack>
                       </TableCell>
                     </TableRow>
                   );

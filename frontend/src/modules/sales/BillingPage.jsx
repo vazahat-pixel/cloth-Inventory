@@ -55,6 +55,12 @@ import { useNotification } from '../../context/NotificationProvider';
 import { useLoading } from '../../context/LoadingProvider';
 import { calculateGST } from '../../utils/taxCalculator';
 import { GSTIN_REGEX } from '../../utils/formatters';
+import {
+  getDisplayDiscountPercent,
+  getSaleLineDiscountPercents,
+  getSavedLineDiscountFields,
+  resolveLineDiscount,
+} from '../../utils/saleLineDiscount';
 
 
 const DEFAULT_WALK_IN_NAME = 'Walk-in Customer';
@@ -68,26 +74,16 @@ const toNumber = (value, fallback = 0) => {
 };
 
 const calculateLine = (line, taxRate = 5, promoDiscount = 0) => {
-  const gross = toNumber(line.quantity) * toNumber(line.rate);
-  
-  // If there's a system promo (e.g. 70% HO offer), we prioritize it 
-  // and usually ignore manual line discounts to prevent double-dipping.
-  const hasPromo = toNumber(promoDiscount) > 0;
-  
-  // Combine standard manual discount and extra OTP discount
-  const manualDiscPercent = hasPromo ? 0 : (toNumber(line.discount) + toNumber(line.extraDiscount || 0));
-  const manualDisc = (gross * manualDiscPercent) / 100;
-  
-  const netAfterDiscount = Math.max(0, gross - manualDisc - toNumber(promoDiscount));
-  
+  const { gross, manualAmount, promoAmount, net: netAfterDiscount } = resolveLineDiscount(line, promoDiscount);
+
   // Inclusive Tax back-calculation: Taxable = Total / (1 + Rate/100)
   const taxableAmount = netAfterDiscount / (1 + (taxRate / 100));
   const taxAmount = netAfterDiscount - taxableAmount;
 
   return {
     gross,
-    manualDiscount: manualDisc,
-    promoDiscount: toNumber(promoDiscount),
+    manualDiscount: manualAmount,
+    promoDiscount: promoAmount,
     taxAmount,
     amount: netAfterDiscount, // Total is inclusive
     taxRate
@@ -100,9 +96,7 @@ const calculateTotals = (lines, taxRules, billDiscount, loyaltyRedeemed, couponD
   let totalNetBeforeTax = 0;
   lines.forEach(l => {
     const promo = promoItems?.find(pi => pi.variantId === l.productId || pi.variantId === l.variantId);
-    const gross = toNumber(l.quantity) * toNumber(l.rate);
-    const manualDisc = (gross * (toNumber(l.discount) + toNumber(l.extraDiscount || 0))) / 100;
-    totalNetBeforeTax += Math.max(0, gross - manualDisc - toNumber(promo?.promoDiscount || 0));
+    totalNetBeforeTax += resolveLineDiscount(l, promo?.promoDiscount).net;
   });
 
   // Adjust for bill-level discounts to get "Transaction Value"
@@ -116,10 +110,7 @@ const calculateTotals = (lines, taxRules, billDiscount, loyaltyRedeemed, couponD
     const promo = promoItems?.find(pi => pi.variantId === l.productId || pi.variantId === l.variantId);
     
     // Calculate net price for this item individually to determine its correct SLAB rate
-    const gross = toNumber(l.quantity) * toNumber(l.rate);
-    const linePromoDiscount = toNumber(promo?.promoDiscount || 0);
-    const lineManualDiscount = (gross * (toNumber(l.discount) + toNumber(l.extraDiscount || 0))) / 100;
-    const lineNetPayable = Math.max(0, gross - lineManualDiscount - linePromoDiscount);
+    const lineNetPayable = resolveLineDiscount(l, promo?.promoDiscount).net;
     const unitNetPayable = lineNetPayable / toNumber(l.quantity || 1);
     const preliminaryRule = calculateGST(toNumber(l.rate) / 1.05, l.hsnCode || l.sku, l.category, taxRules);
     const lineTaxRate = preliminaryRule.rate;
@@ -161,10 +152,7 @@ const calculateTotals = (lines, taxRules, billDiscount, loyaltyRedeemed, couponD
         const promo = promoItems?.find(pi => pi.variantId === l.productId || pi.variantId === l.variantId);
         
         // Calculate net price for this item individually to determine its correct HSN summary SLAB rate
-        const gross = toNumber(l.quantity) * toNumber(l.rate);
-        const linePromoDiscount = toNumber(promo?.promoDiscount || 0);
-        const lineManualDiscount = (gross * (toNumber(l.discount) + toNumber(l.extraDiscount || 0))) / 100;
-        const lineNetPayable = Math.max(0, gross - lineManualDiscount - linePromoDiscount);
+        const lineNetPayable = resolveLineDiscount(l, promo?.promoDiscount).net;
         const unitNetPayable = lineNetPayable / toNumber(l.quantity || 1);
         const preliminaryRule = calculateGST(toNumber(l.rate) / 1.05, l.hsnCode || l.sku, l.category, taxRules);
         const lineTaxRate = preliminaryRule.rate;
@@ -550,6 +538,7 @@ function BillingPage({
       setBillDate(existingSale.saleDate?.slice(0, 10) || existingSale.date?.slice(0, 10) || getTodayDate());
       setSaleType(existingSale.saleType || 'retail');
       setSaleNumber(existingSale.saleNumber || existingSale.invoiceNumber || '');
+      setBillDiscount(toNumber(existingSale.discount) || '');
       
       const loadedLines = (existingSale.items || []).map((item, idx) => ({
         id: `${item.variantId}-${idx}-${Date.now()}`,
@@ -561,7 +550,8 @@ function BillingPage({
         barcode: item.barcode || item.sku,
         quantity: toNumber(item.quantity),
         rate: toNumber(item.rate),
-        discount: toNumber(item.discount),
+        mrp: toNumber(item.mrp || item.rate),
+        ...getSavedLineDiscountFields(item),
         tax: toNumber(item.taxAmount),
         available: 999, // Allow editing without strict stock limit since it's already in the sale
         hsnCode: item.hsnCode || '',
@@ -838,7 +828,8 @@ function BillingPage({
 
         if (field === 'discount') {
           const discount = Math.max(0, Math.min(toNumber(value), 100));
-          return { ...line, discount };
+          // Typing a % on a saved line replaces the offer it was sold with.
+          return { ...line, discount, savedPromoPerUnit: 0 };
         }
 
         if (field === 'rate') {
@@ -923,11 +914,8 @@ function BillingPage({
       const promo = promoItems?.find(pi => pi.variantId === line.productId || pi.variantId === line.variantId);
       
       // Calculate net price for this item individually to determine its correct SLAB rate
-      const gross = toNumber(line.quantity) * toNumber(line.rate);
-      const linePromoDiscount = toNumber(promo?.promoDiscount || 0);
-      const lineManualDiscount = (gross * (toNumber(line.discount) + toNumber(line.extraDiscount || 0))) / 100;
-      const lineNetPayable = Math.max(0, gross - lineManualDiscount - linePromoDiscount);
-      const unitNetPayable = lineNetPayable / toNumber(line.quantity || 1);
+      const lineDiscount = resolveLineDiscount(line, promo?.promoDiscount);
+      const unitNetPayable = lineDiscount.net / toNumber(line.quantity || 1);
       const unitTaxableValue = unitNetPayable / 1.05;
 
       const itemRule = calculateGST(unitTaxableValue, line.hsnCode || line.sku, line.category, taxRules);
@@ -946,10 +934,10 @@ function BillingPage({
         quantity: toNumber(line.quantity),
         mrp: toNumber(line.mrp || line.rate),
         price: toNumber(line.rate),
-        discount: toNumber(line.discount),
-        extraDiscount: toNumber(line.extraDiscount || 0),
-        discountAmount: lineManualDiscount + linePromoDiscount,
-        promoDiscount: promo?.promoDiscount || 0,
+        discount: lineDiscount.discount,
+        extraDiscount: lineDiscount.extraDiscount,
+        discountAmount: lineDiscount.manualAmount + lineDiscount.promoAmount,
+        promoDiscount: lineDiscount.promoAmount,
         taxPercentage: toNumber(calcs.taxRate || 5),
         taxAmount: calcs.taxAmount,
         total: calcs.amount,
@@ -1048,6 +1036,8 @@ function BillingPage({
       );
     }
 
+    const savedDiscountPercents = getSaleLineDiscountPercents(existingSale);
+
     return (
       <Paper elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: 2, p: 3 }}>
         <Stack
@@ -1118,7 +1108,7 @@ function BillingPage({
                   <TableCell>{item.sku}</TableCell>
                   <TableCell align="right">{item.quantity}</TableCell>
                   <TableCell align="right">{Number(item.rate).toFixed(2)}</TableCell>
-                  <TableCell align="right">{Number(item.discount).toFixed(2)}</TableCell>
+                  <TableCell align="right">{savedDiscountPercents[index].toFixed(2)}</TableCell>
                   <TableCell align="right">{Number(item.amount).toFixed(2)}</TableCell>
                 </TableRow>
               ))}
@@ -1508,7 +1498,11 @@ function BillingPage({
                   </TableHead>
                   <TableBody>
                     {lines.map((line) => {
-                        const promo = promoItems?.find(pi => pi.variantId === line.productId || pi.variantId === line.variantId);
+                        // Offers running today do not apply to lines of an already saved bill.
+                        const promo = line.isSavedLine
+                          ? null
+                          : promoItems?.find(pi => pi.variantId === line.productId || pi.variantId === line.variantId);
+                        const hasOffer = promo?.promoDiscount > 0;
                         const itemRule = calculateGST(0, line.hsnCode || line.sku, line.category, taxRules);
                         const lineTaxRate = (itemRule.type === 'FLAT') ? itemRule.rate : (totals.gstRate || 5);
                         const lineRes = calculateLine(line, lineTaxRate, promo?.promoDiscount || 0);
@@ -1582,11 +1576,21 @@ function BillingPage({
                               <TextField
                                 type="number"
                                 size="small"
-                                value={line.discount}
+                                value={getDisplayDiscountPercent(line)}
                                 onChange={(event) => updateLineField(line.id, 'discount', event.target.value)}
-                                sx={{ width: 70 }}
-                                disabled={isStoreStaff}
+                                sx={{ width: 90 }}
+                                disabled={isStoreStaff || hasOffer}
                               />
+                              {hasOffer && (
+                                <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
+                                  Offer applied
+                                </Typography>
+                              )}
+                              {toNumber(line.mrp) > toNumber(line.rate) && lineRes.gross > 0 && (
+                                <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
+                                  {(100 - (lineRes.amount / (toNumber(line.mrp) * toNumber(line.quantity))) * 100).toFixed(2)}% on MRP
+                                </Typography>
+                              )}
                             </TableCell>
                             {/* Extra Disc % column */}
                             <TableCell align="center">

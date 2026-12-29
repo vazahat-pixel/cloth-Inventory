@@ -1,4 +1,9 @@
 const StockReturn = require('../../models/stockReturn.model');
+const Dispatch = require('../../models/dispatch.model');
+const Item = require('../../models/item.model');
+const Store = require('../../models/store.model');
+const Warehouse = require('../../models/warehouse.model');
+const { buildReturnBill } = require('./stockReturnBill');
 const { DispatchStatus, StockMovementType } = require('../../core/enums');
 const { withTransaction } = require('../../services/transaction.service');
 const { removeStock, addStock, addInTransit, removeInTransit } = require('../../services/stock.service');
@@ -107,6 +112,86 @@ const receiveReturn = async (id, userId) => {
     });
 };
 
+/** Latest transfer line that sent each variant to this store, before the return was made. */
+const findLastDispatchLines = async (storeId, variantIds, beforeDate, session) => {
+    const wanted = new Set(variantIds.map(String));
+    const lineByVariant = new Map();
+    const cursor = Dispatch.find({
+        destinationStoreId: storeId,
+        status: { $in: [DispatchStatus.DISPATCHED, DispatchStatus.RECEIVED] },
+        'items.variantId': { $in: variantIds },
+        createdAt: { $lte: beforeDate }
+    }).select('items').sort({ createdAt: -1 }).session(session).lean().cursor();
+
+    for await (const dispatch of cursor) {
+        for (const line of dispatch.items || []) {
+            const key = String(line.variantId);
+            if (wanted.has(key) && !lineByVariant.has(key) && Number(line.rate) > 0) {
+                lineByVariant.set(key, line);
+            }
+        }
+        if (lineByVariant.size === wanted.size) break;
+    }
+    return lineByVariant;
+};
+
+/**
+ * MAKE BILL for a store -> warehouse return.
+ * Document only: stock was already moved by initiate/receive, so nothing moves here.
+ * Safe to call again: an existing bill is returned unchanged.
+ */
+const createReturnBill = async (id, user) => {
+    await withTransaction(async (session) => {
+        const stockReturn = await StockReturn.findById(id).session(session);
+        if (!stockReturn) throw new Error('Return record not found');
+        if (user.role === 'store_staff' && String(stockReturn.sourceStoreId) !== String(user.shopId)) {
+            throw new Error('This return belongs to another store');
+        }
+        if (stockReturn.bill?.billNumber) return;
+        if (stockReturn.status === DispatchStatus.CANCELLED) throw new Error('Cannot make a bill for a cancelled return');
+
+        const store = await Store.findById(stockReturn.sourceStoreId).session(session).lean();
+        const warehouse = await Warehouse.findById(stockReturn.destinationWarehouseId).session(session).lean();
+        if (!store || !warehouse) throw new Error('Store or warehouse of this return was not found');
+
+        const variantIds = stockReturn.items.map((line) => line.variantId);
+        const masterItems = await Item.find({
+            $or: [{ 'sizes._id': { $in: variantIds } }, { _id: { $in: variantIds } }]
+        }).populate('hsCodeId').session(session).lean();
+        const masterByVariant = new Map();
+        masterItems.forEach((item) => {
+            masterByVariant.set(String(item._id), { item, variant: item.sizes?.[0] });
+            (item.sizes || []).forEach((variant) => masterByVariant.set(String(variant._id), { item, variant }));
+        });
+        const dispatchLines = await findLastDispatchLines(
+            store._id, variantIds, stockReturn.initiatedAt || stockReturn.createdAt, session
+        );
+
+        const bill = buildReturnBill({
+            store,
+            warehouse,
+            lines: stockReturn.items.map((line) => ({
+                variantId: line.variantId,
+                qty: line.qty,
+                ...masterByVariant.get(String(line.variantId)),
+                dispatchLine: dispatchLines.get(String(line.variantId))
+            }))
+        });
+
+        const billDate = new Date();
+        const year = billDate.getFullYear();
+        const seq = await getNextSequence(`STOCK_RETURN_BILL_${year}`, session);
+        stockReturn.bill = {
+            ...bill,
+            billNumber: `SRB-${year}-${String(seq).padStart(5, '0')}`,
+            billDate,
+            createdBy: user._id
+        };
+        await stockReturn.save({ session });
+    });
+    return getReturnById(id);
+};
+
 const enrichReturnItems = async (returns) => {
     const Item = require('../../models/item.model');
     const mongoose = require('mongoose');
@@ -197,6 +282,7 @@ const getReturnById = async (id) => {
 module.exports = {
     initiateReturn,
     receiveReturn,
+    createReturnBill,
     getReturns,
     getReturnById
 };
